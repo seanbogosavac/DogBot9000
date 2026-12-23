@@ -2,10 +2,15 @@
 FROM python:3.15-slim
 WORKDIR /app
 
-# Unprivileged user the bot runs as when the mounted folders don't have an owner (see docker/entrypoint.sh)
+# Unprivileged user the bot runs as when the mounted folder doesn't have an owner (see docker/entrypoint.sh)
 RUN useradd --system --uid 10001 --no-create-home app \
-    && mkdir -p /app/pic/secret /app/input/secret /app/logs \
-    && chown -R app:app /app/pic /app/input /app/logs
+    && mkdir -p /app/pic/secret /app/logs \
+    && chown -R app:app /app/pic /app/logs
+
+# ffmpeg extracts one frame from the live photos (short videos) uploaded from iPhones
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
 
 # Install the project and its dependencies
 COPY pyproject.toml README.md LICENSE ./
@@ -23,9 +28,11 @@ ENV APP_VERSION=$APP_VERSION APP_COMMIT=$APP_COMMIT
 
 # The package is installed in site-packages, so don't derive the folders from its location
 ENV PICTURES_DIR=/app/pic \
-    PICTURES_INPUT_FOLDER=/app/input \
-    SECRET_PICTURES_INPUT_FOLDER=/app/input/secret \
+    WEB_HOST=0.0.0.0 \
+    WEB_PORT=8080 \
     LOG_FILE=/app/logs/log.txt
+
+EXPOSE 8080
 
 ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["python", "-m", "dogbot"]

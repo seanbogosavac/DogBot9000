@@ -28,19 +28,14 @@ def test_an_invalid_channel_id_is_none(monkeypatch, reload_settings, raw):
 
 
 def test_folders_default_to_the_project_folders(monkeypatch, reload_settings):
-    for name in ("PICTURES_DIR", "PICTURES_INPUT_FOLDER", "SECRET_PICTURES_INPUT_FOLDER"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("PICTURES_DIR", raising=False)
     reloaded = reload_settings()
     assert reloaded.PICTURES_DIR == reloaded.PROJECT_ROOT / "pic"
     assert reloaded.SECRET_PICTURES_DIR == reloaded.PROJECT_ROOT / "pic" / "secret"
-    assert reloaded.PICTURES_INPUT_FOLDER == reloaded.PROJECT_ROOT / "input"
-    assert reloaded.SECRET_PICTURES_INPUT_FOLDER == reloaded.PROJECT_ROOT / "input" / "secret"
 
 
 def test_folders_can_be_overridden(monkeypatch, reload_settings, tmp_path):
     monkeypatch.setenv("PICTURES_DIR", str(tmp_path / "dogs"))
-    monkeypatch.setenv("PICTURES_INPUT_FOLDER", str(tmp_path / "drop"))
     reloaded = reload_settings()
     assert reloaded.PICTURES_DIR == Path(tmp_path / "dogs").resolve()
     assert reloaded.SECRET_PICTURES_DIR == Path(tmp_path / "dogs").resolve() / "secret"
-    assert reloaded.PICTURES_INPUT_FOLDER == Path(tmp_path / "drop").resolve()

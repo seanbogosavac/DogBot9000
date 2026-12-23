@@ -1,6 +1,5 @@
 """Startup checks and folder preparation, run once before the bot connects."""
 import logging
-from pathlib import Path
 
 from dogbot import settings
 
@@ -8,38 +7,14 @@ logger = logging.getLogger(__name__)
 
 
 def prepare_folders() -> list[str]:
-    """Create the picture and drop folders; return the problems found (empty when all is well)."""
+    """Create the picture folders; return the problems found (empty when all is well)."""
     errors: list[str] = []
-
-    destinations = {settings.PICTURES_DIR, settings.SECRET_PICTURES_DIR}
-    for name, folder in [
-        ("PICTURES_INPUT_FOLDER", settings.PICTURES_INPUT_FOLDER),
-        ("SECRET_PICTURES_INPUT_FOLDER", settings.SECRET_PICTURES_INPUT_FOLDER),
-    ]:
-        if folder in destinations:
-            errors.append(f"{name} must not point to a destination folder: {folder}")
-
-    if errors:
-        return errors
-
-    for folder in [
-        settings.PICTURES_DIR,
-        settings.SECRET_PICTURES_DIR,
-        settings.PICTURES_INPUT_FOLDER,
-        settings.SECRET_PICTURES_INPUT_FOLDER,
-    ]:
-        error = _ensure_folder(folder)
-        if error:
-            errors.append(error)
+    for folder in [settings.PICTURES_DIR, settings.SECRET_PICTURES_DIR]:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            errors.append(f"Cannot create folder {folder}: {e}")
     return errors
-
-
-def _ensure_folder(folder: Path) -> str | None:
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        return f"Cannot create folder {folder}: {e}"
-    return None
 
 
 def validate_settings() -> list[str]:

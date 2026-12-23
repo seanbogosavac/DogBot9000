@@ -31,7 +31,7 @@ docker compose up -d --build
 The `--build` flag matters: plain `docker compose up -d` reuses the existing image and keeps
 running the old code without any warning.
 
-`docker compose` creates the `input/`, `pic/` and `logs/` folders next to `docker-compose.yaml`
+`docker compose` creates the `pic/` and `logs/` folders next to `docker-compose.yaml`
 and mounts them in the container. Nothing else needs to be set up.
 
 ## Configuration
@@ -47,29 +47,35 @@ All settings are environment variables, read from `.env` by docker compose.
 | `LOG_LEVEL` | no | `DEBUG`, `INFO` (default), `WARNING`... |
 | `LOG_FILE` | no | Also write the logs to this file (rotating). Set to `/app/logs/log.txt` in the docker image. |
 | `PICTURES_DIR` | no | Folder holding the pictures the bot posts (default `pic/`, secret ones in `pic/secret/`). |
-| `PICTURES_INPUT_FOLDER` | no | Drop folder for new pictures (default `input/`). |
-| `SECRET_PICTURES_INPUT_FOLDER` | no | Drop folder for new secret pictures (default `input/secret/`). |
+| `WEB_PORT` | no | Port of the web page published on the host (default `8080`). |
+| `WEB_HOST` | no | Address the web page listens on outside docker (default `127.0.0.1`; the image uses `0.0.0.0`). |
+| `WEB_MAX_UPLOAD_MB` | no | Largest accepted upload, zip files included (default `2048`). |
 
 A missing channel id or sheet id is logged as an error and disables the matching post; the
 other one keeps working.
 
 ## Adding pictures
 
-Put the pictures in `input/` (secret ones in `input/secret/`) and restart the bot:
+The bot serves a web page on port 8080 (`http://<host>:8080`):
 
-```bash
-docker compose restart dogbot
-```
+- **Upload** (`/`): two drop zones, one for normal pictures and one for secret ones. Drop (or pick)
+  pictures, iPhone live photos, or zip files holding several of them.
+- **Gallery** (`/gallery`): browse the pictures the bot has, normal or secret, view them full size
+  and delete the ones you don't want. The bot picks from the folder at post time, so changes apply at once.
 
-At startup every file of the drop folders is converted to a JPEG (quality 90, EXIF rotation applied)
-and moved to `pic/` (or `pic/secret/`), then the source file is removed. HEIC pictures from
-iPhones are supported.
+Every picture is converted to a JPEG (quality 90, EXIF rotation applied) and saved in `pic/` (or
+`pic/secret/`). HEIC pictures from iPhones are supported.
 
-- A picture whose name already exists in the destination is not overwritten: the new one is dropped.
-- A file that is not an image is rejected and deleted.
-- A picture that fails to convert is left in the drop folder, the error is in the logs.
+- A picture whose name already exists in the destination is not overwritten: the new one is skipped.
+- A short video (up to 5 seconds, i.e. a live photo) keeps a single frame. Longer videos are rejected.
+- Zip files are searched recursively; hidden files are ignored and anything that is not a picture is
+  reported as rejected. A live photo's `.MOV` next to its picture is skipped as a duplicate.
+- The result of every file is shown on the page; failures are also in the logs.
 
-The drop folders must not be the destination folders. They are created if missing.
+**The page has no authentication**: anyone who can reach the port can add and delete pictures. Keep
+it on your local network and do not forward the port to the internet.
+
+`pic/` is the only picture folder: back it up as is.
 
 ## Game night
 
@@ -93,7 +99,8 @@ dogbot/                 the application (run with `python -m dogbot`)
   startup.py            folder creation and configuration checks
   logging_config.py     stdout and optional rotating file logging
   version.py            deployed version
-  images/               import of the dropped pictures, choice of the daily picture
+  images/               import of the uploaded pictures, choice of the daily picture
+  web/                  upload and gallery web page
   gamenight/            spreadsheet reading and the announcement message
   bot/                  Discord bot, scheduled loops and startup event
 tests/                  pytest suite

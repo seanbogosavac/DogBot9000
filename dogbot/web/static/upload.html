@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DogBot9000 · Upload</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐕</text></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header></header>
+<main>
+  <h1 class="page-title">Add pictures</h1>
+  <p class="page-sub">Drop pictures, iPhone live photos or zip files. Everything is converted to JPEG for Discord.</p>
+  <div class="zones">
+    <section class="zone" data-kind="normal">
+      <div class="zone-head">
+        <span class="icon" data-icon="image"></span>
+        <h2>Pictures</h2>
+        <span class="badge" data-count>…</span>
+      </div>
+      <label class="dropzone">
+        <span class="cloud" data-icon="upload"></span>
+        <strong>Drop files here</strong>
+        <span class="hint">or <span class="link">browse</span> · images, live photos, zip files</span>
+        <input type="file" multiple aria-label="Choose pictures">
+      </label>
+      <ul class="uploads"></ul>
+    </section>
+    <section class="zone secret" data-kind="secret">
+      <div class="zone-head">
+        <span class="icon" data-icon="star"></span>
+        <h2>Secret pictures</h2>
+        <span class="badge" data-count>…</span>
+      </div>
+      <label class="dropzone">
+        <span class="cloud" data-icon="star"></span>
+        <strong>Drop secret files here</strong>
+        <span class="hint">or <span class="link">browse</span> · only posted on a legendary roll</span>
+        <input type="file" multiple aria-label="Choose secret pictures">
+      </label>
+      <ul class="uploads"></ul>
+    </section>
+  </div>
+</main>
+<div class="page-drop">Drop on one of the zones</div>
+<script src="/static/common.js"></script>
+<script>
+renderHeader("upload");
+document.querySelectorAll("[data-icon]").forEach((node) => { node.innerHTML = icon(node.dataset.icon); });
+
+function upload(kind, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/upload/${kind}`);
+    for (const [name, value] of Object.entries(HEADERS)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onerror = () => reject(new Error("network error"));
+    xhr.onload = () => {
+      if (xhr.status === 200) return resolve(JSON.parse(xhr.responseText).results);
+      reject(new Error(xhr.status === 413 ? "file too large" : `server error (${xhr.status})`));
+    };
+    const body = new FormData();
+    body.append("file", file, file.name);
+    xhr.send(body);
+  });
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function setupZone(zone, refreshCounts) {
+  const kind = zone.dataset.kind;
+  const list = zone.querySelector(".uploads");
+  const dropzone = zone.querySelector(".dropzone");
+  const input = zone.querySelector("input");
+  let queue = Promise.resolve();
+
+  function addItem(file) {
+    const item = el("li", "upload busy");
+    item.innerHTML = `
+      <div class="row">
+        <span class="state">${icon("spinner")}</span>
+        <span class="name"></span>
+        <span class="status">waiting · ${formatSize(file.size)}</span>
+      </div>
+      <div class="bar"><i></i></div>`;
+    item.querySelector(".name").textContent = file.name;
+    list.prepend(item);
+    return item;
+  }
+
+  function finish(item, state, iconName, text) {
+    item.className = `upload ${state}`;
+    item.querySelector(".state").innerHTML = icon(iconName);
+    item.querySelector(".status").textContent = text;
+    item.querySelector(".bar").remove();
+  }
+
+  async function send(file, item) {
+    const status = item.querySelector(".status");
+    const bar = item.querySelector(".bar");
+    status.textContent = "uploading…";
+    try {
+      const results = await upload(kind, file, (p) => {
+        bar.firstElementChild.style.width = `${Math.round(p * 100)}%`;
+        if (p >= 1) {
+          status.textContent = "processing…";
+          bar.classList.add("indeterminate");
+        } else {
+          status.textContent = `uploading… ${Math.round(p * 100)}%`;
+        }
+      });
+      const counts = {};
+      for (const r of results) counts[r.status] = (counts[r.status] || 0) + 1;
+      const summary = Object.entries(counts).map(([s, n]) => `${n} ${s}`).join(", ") || "nothing to import";
+      const state = counts.failed ? "failed" : counts.added ? "added" : "skipped";
+      finish(item, state, state === "added" ? "check" : "warn", summary);
+
+      const notes = results.filter((r) => r.status !== "added" || r.detail);
+      if (notes.length && (results.length > 1 || notes[0].detail)) {
+        const details = el("ul", "details");
+        for (const r of notes) {
+          const line = el("li");
+          const name = el("b", r.status, r.name);
+          line.append(name, ` ${r.detail || r.status}`);
+          details.append(line);
+        }
+        item.append(details);
+      }
+      refreshCounts();
+    } catch (err) {
+      finish(item, "error", "cross", err.message);
+    }
+  }
+
+  function addFiles(files) {
+    // One upload at a time: the server imports one upload at a time anyway
+    for (const file of files) {
+      const item = addItem(file);
+      queue = queue.then(() => send(file, item));
+    }
+  }
+
+  input.addEventListener("change", () => { addFiles([...input.files]); input.value = ""; });
+  dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("over"); });
+  dropzone.addEventListener("dragleave", () => dropzone.classList.remove("over"));
+  dropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dropzone.classList.remove("over");
+    addFiles([...e.dataTransfer.files]);
+  });
+}
+
+async function refreshCounts() {
+  const counts = await fetchCounts();
+  document.querySelectorAll(".zone").forEach((zone) => {
+    zone.querySelector("[data-count]").textContent = plural(counts[zone.dataset.kind], "picture");
+  });
+}
+
+document.querySelectorAll(".zone").forEach((zone) => setupZone(zone, refreshCounts));
+refreshCounts();
+
+// A file dropped outside a zone would make the browser navigate to it
+let dragDepth = 0;
+window.addEventListener("dragenter", () => { dragDepth++; document.body.classList.add("dragging"); });
+window.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove("dragging"); } });
+for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => e.preventDefault());
+window.addEventListener("drop", () => { dragDepth = 0; document.body.classList.remove("dragging"); });
+</script>
+</body>
+</html>

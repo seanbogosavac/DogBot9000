@@ -29,13 +29,11 @@ def folders(tmp_path, monkeypatch):
     paths = {
         "pictures": pictures,
         "secret": pictures / "secret",
-        "input": tmp_path / "input",
-        "secret_input": tmp_path / "input" / "secret",
+        "thumbnails": tmp_path / "thumbnails",
     }
     monkeypatch.setattr(settings, "PICTURES_DIR", paths["pictures"])
     monkeypatch.setattr(settings, "SECRET_PICTURES_DIR", paths["secret"])
-    monkeypatch.setattr(settings, "PICTURES_INPUT_FOLDER", paths["input"])
-    monkeypatch.setattr(settings, "SECRET_PICTURES_INPUT_FOLDER", paths["secret_input"])
+    monkeypatch.setattr(settings, "THUMBNAILS_DIR", paths["thumbnails"])
     return paths
 
 

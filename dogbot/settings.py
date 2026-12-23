@@ -5,6 +5,7 @@ created and validated at startup by `dogbot.startup`.
 """
 import datetime
 import os
+import tempfile
 from pathlib import Path
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
@@ -34,9 +35,14 @@ GAMENIGHT_SHEET_ID: str | None = os.getenv("GAMENIGHT_SHEET_ID")
 PICTURES_DIR: Path = _path("PICTURES_DIR", PROJECT_ROOT / "pic")
 SECRET_PICTURES_DIR: Path = PICTURES_DIR / "secret"
 
-# Drop folders: pictures put there are converted and moved to the folders above at startup.
-PICTURES_INPUT_FOLDER: Path = _path("PICTURES_INPUT_FOLDER", PROJECT_ROOT / "input")
-SECRET_PICTURES_INPUT_FOLDER: Path = _path("SECRET_PICTURES_INPUT_FOLDER", PROJECT_ROOT / "input" / "secret")
+# Pictures are added through the web page (see dogbot.web). It has no authentication: only expose
+# its port on a trusted network.
+WEB_HOST: str = os.getenv("WEB_HOST", "").strip() or "127.0.0.1"
+WEB_PORT: int = int(os.getenv("WEB_PORT", "").strip() or 8080)
+WEB_MAX_UPLOAD_MB: int = int(os.getenv("WEB_MAX_UPLOAD_MB", "").strip() or 2048)
+
+# Cache of the gallery thumbnails (can be deleted at any time).
+THUMBNAILS_DIR: Path = _path("THUMBNAILS_DIR", Path(tempfile.gettempdir()) / "dogbot-thumbnails")
 
 # Daily schedule (naive times are UTC for discord.ext.tasks).
 DAILY_PICTURE_TIME = datetime.time(hour=9, minute=0)
@@ -48,3 +54,12 @@ SECRET_MESSAGE: str = "LEGENDARY PULL! YOU GOT A SECRET DOG"
 
 # Converted pictures
 JPEG_QUALITY: int = 90
+
+# Uploaded videos are expected to be iPhone live photos (a few seconds): one frame is kept and
+# longer videos are rejected.
+VIDEO_EXTENSIONS: frozenset[str] = frozenset({".mov", ".mp4", ".m4v"})
+LIVE_PHOTO_MAX_SECONDS: float = 5.0
+
+# Limits applied to uploaded zip archives
+ZIP_MAX_FILES: int = 5000
+ZIP_MAX_UNCOMPRESSED_MB: int = 8192

@@ -39,7 +39,7 @@ def pick_daily_image(rolled: int | None = None) -> DailyPick | None:
         logger.error("Folder does not exist: %s", folder)
         return None
 
-    images = [path for path in folder.iterdir() if path.is_file()]
+    images = [path for path in folder.iterdir() if path.is_file() and not path.name.startswith(".")]
     if not images:
         logger.warning("No images found in folder: %s", folder)
         return None

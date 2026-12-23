@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DogBot9000 · Gallery</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐕</text></svg>">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header></header>
+<main>
+  <h1 class="page-title">Gallery</h1>
+  <p class="page-sub">Every picture the bot can post. Click one to view it full size.</p>
+  <div class="toolbar">
+    <div class="tabs">
+      <button data-kind="normal">Pictures <span class="count"></span></button>
+      <button data-kind="secret">Secret <span class="count"></span></button>
+    </div>
+    <label class="search"><span data-icon="search"></span><input type="search" placeholder="Filter by name" aria-label="Filter by name"></label>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty" hidden>
+    <span class="big">🐾</span>
+    <strong id="empty-title">No pictures here yet</strong>
+    <span id="empty-hint">Upload some and they will show up here.</span>
+    <a href="/">Add pictures</a>
+  </div>
+</main>
+
+<div class="lightbox" id="lightbox" hidden>
+  <button class="lb-btn lb-close" aria-label="Close"></button>
+  <button class="lb-btn lb-prev" aria-label="Previous"></button>
+  <img alt="">
+  <button class="lb-btn lb-next" aria-label="Next"></button>
+  <div class="caption"><span></span><a target="_blank" rel="noopener" aria-label="Open the original"></a></div>
+</div>
+<dialog id="confirm">
+  <h3>Delete this picture?</h3>
+  <p></p>
+  <form method="dialog" class="actions">
+    <button class="btn" value="cancel">Cancel</button>
+    <button class="btn danger" value="delete">Delete</button>
+  </form>
+</dialog>
+
+<script src="/static/common.js"></script>
+<script>
+renderHeader("gallery");
+document.querySelector("[data-icon=search]").innerHTML = icon("search");
+
+const grid = document.getElementById("grid");
+const empty = document.getElementById("empty");
+const lightbox = document.getElementById("lightbox");
+const lbImage = lightbox.querySelector("img");
+const confirmDialog = document.getElementById("confirm");
+const tabs = document.querySelectorAll(".tabs button");
+const filterInput = document.querySelector(".search input");
+
+lightbox.querySelector(".lb-close").innerHTML = icon("cross");
+lightbox.querySelector(".lb-prev").innerHTML = icon("left");
+lightbox.querySelector(".lb-next").innerHTML = icon("right");
+lightbox.querySelector(".caption a").innerHTML = icon("external");
+
+let kind = location.hash === "#secret" ? "secret" : "normal";
+let pictures = [];     // pictures of the current tab, newest first
+let visible = [];      // after the name filter
+let current = -1;      // lightbox position in `visible`
+
+const url = (prefix, name) => `${prefix}/${kind}/${encodeURIComponent(name)}`;
+
+async function load() {
+  grid.replaceChildren(...Array.from({ length: 12 }, () => el("div", "skeleton")));
+  const [response, counts] = await Promise.all([fetch(`/api/pictures/${kind}`), fetchCounts()]);
+  pictures = (await response.json()).pictures;
+  tabs.forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.kind === kind);
+    tab.querySelector(".count").textContent = counts[tab.dataset.kind];
+  });
+  render();
+}
+
+function render() {
+  const query = filterInput.value.trim().toLowerCase();
+  visible = pictures.filter((p) => p.name.toLowerCase().includes(query));
+  grid.replaceChildren(...visible.map(tile));
+  empty.hidden = visible.length > 0;
+  if (!visible.length) {
+    document.getElementById("empty-title").textContent = pictures.length ? "No match" : "No pictures here yet";
+    document.getElementById("empty-hint").textContent = pictures.length ? "No picture has this name." : "Upload some and they will show up here.";
+    empty.querySelector("a").hidden = pictures.length > 0 ? true : false;
+  }
+}
+
+function tile(picture, index) {
+  const node = el("div", "tile");
+  const img = el("img");
+  img.loading = "lazy";
+  img.alt = picture.name;
+  img.src = url("/thumbnails", picture.name);
+  img.addEventListener("click", () => openLightbox(index));
+  const remove = el("button", "delete");
+  remove.innerHTML = icon("trash");
+  remove.title = "Delete";
+  remove.setAttribute("aria-label", `Delete ${picture.name}`);
+  remove.addEventListener("click", () => deletePicture(picture, node));
+  node.append(img, el("div", "label", picture.name), remove);
+  return node;
+}
+
+function askConfirmation(name) {
+  confirmDialog.querySelector("p").textContent = name;
+  return new Promise((resolve) => {
+    confirmDialog.addEventListener("close", () => resolve(confirmDialog.returnValue === "delete"), { once: true });
+    confirmDialog.showModal();
+  });
+}
+
+async function deletePicture(picture, node) {
+  if (!(await askConfirmation(picture.name))) return;
+  const response = await fetch(url("/api/pictures", picture.name), { method: "DELETE", headers: HEADERS });
+  if (!response.ok) return toast(`Could not delete ${picture.name} (${response.status})`, "error");
+  node.classList.add("removing");
+  toast(`${picture.name} deleted`, "ok");
+  setTimeout(load, 250);
+}
+
+function openLightbox(index) {
+  current = index;
+  const picture = visible[index];
+  lbImage.src = url("/pictures", picture.name);
+  lbImage.alt = picture.name;
+  lightbox.querySelector(".caption span").textContent = `${picture.name} · ${index + 1} / ${visible.length}`;
+  lightbox.querySelector(".caption a").href = url("/pictures", picture.name);
+  lightbox.hidden = false;
+}
+
+const step = (delta) => openLightbox((current + delta + visible.length) % visible.length);
+const closeLightbox = () => { lightbox.hidden = true; lbImage.removeAttribute("src"); };
+
+lightbox.querySelector(".lb-prev").addEventListener("click", (e) => { e.stopPropagation(); step(-1); });
+lightbox.querySelector(".lb-next").addEventListener("click", (e) => { e.stopPropagation(); step(1); });
+lightbox.querySelector(".lb-close").addEventListener("click", closeLightbox);
+lightbox.addEventListener("click", (e) => { if (e.target === lightbox) closeLightbox(); });
+document.addEventListener("keydown", (e) => {
+  if (lightbox.hidden) return;
+  if (e.key === "Escape") closeLightbox();
+  if (e.key === "ArrowLeft") step(-1);
+  if (e.key === "ArrowRight") step(1);
+});
+
+tabs.forEach((tab) => tab.addEventListener("click", () => {
+  kind = tab.dataset.kind;
+  history.replaceState(null, "", kind === "secret" ? "#secret" : "#");
+  filterInput.value = "";
+  load();
+}));
+filterInput.addEventListener("input", render);
+load();
+</script>
+</body>
+</html>
