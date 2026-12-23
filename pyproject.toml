@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dogbot9000"
+version = "2.0.0"
+description = "Discord bot that posts a daily dog picture and announces game nights"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.15"
+dependencies = [
+    "aiohttp==3.14.5",
+    "discord.py==2.7.1",
+    "openpyxl==3.1.5",
+    "pillow==13.0.0",
+    "pillow-heif==1.9.0",
+    # Time zone database for zoneinfo (the slim image and Windows don't ship one)
+    "tzdata==2026.6",
+]
+
+[project.optional-dependencies]
+# Development-only dependencies (the image does not need them)
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.8",
+    "mypy==2.5.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["dogbot*"]
+
+[tool.setuptools.package-data]
+"dogbot.web" = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+filterwarnings = [
+    "ignore::DeprecationWarning:discord.client",
+    "ignore::DeprecationWarning:discord.ext.commands.core",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["SIM300"]  # Yoda conditions: harmless in assertions
+
+[tool.mypy]
+python_version = "3.15"
+files = ["dogbot"]
+ignore_missing_imports = true
+warn_unused_ignores = true

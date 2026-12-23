@@ -1,8 +1,15 @@
 name: Deploy
 
 # Runs on a self-hosted runner on the homelab host `schroeder`, which has a
-# local clone of this repo at /home/snoopy/DogBot9000. On every push to `main`
-# it rebuilds the image and recreates the `dogbot` container.
+# local clone of this repo at /home/snoopy/DogBot9000. On every push to
+# `main` it first computes the next semantic version (a `vMAJOR.MINOR.PATCH`
+# git tag), then rebuilds the image and recreates the `dogbot` container.
+#
+# Choosing the bump: put `[major]` or `[minor]` in the PR title (it ends up in
+# the merge commit message); otherwise the patch number is incremented. A
+# manual dispatch picks the bump from a dropdown instead. The `version` of
+# pyproject.toml is a floor: when it is ahead of the computed version (e.g. the
+# first release of a new major), that version is released as is.
 #
 # SECURITY: this repo is public. A self-hosted runner on a public repo must
 # NEVER be triggered by `pull_request` (fork PRs could run arbitrary code on
@@ -12,14 +19,80 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      bump:
+        description: Version part to increment
+        type: choice
+        options: [patch, minor, major]
+        default: patch
 
 concurrency:
   group: deploy-DogBot9000
   cancel-in-progress: false
 
 jobs:
+  # Runs on a GitHub-hosted runner: only the deploy itself touches the homelab.
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Compute and tag the next version
+        id: next
+        env:
+          INPUT_BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+
+          # Re-running a deploy of an already released commit keeps its version.
+          existing=$(git tag --points-at "$GITHUB_SHA" --list 'v[0-9]*.[0-9]*.[0-9]*' | head -1)
+          if [ -n "$existing" ]; then
+            echo "version=${existing#v}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          bump="${INPUT_BUMP:-}"
+          if [ -z "$bump" ]; then
+            message=$(git log -1 --format=%B "$GITHUB_SHA")
+            if echo "$message" | grep -qiF '[major]'; then bump=major
+            elif echo "$message" | grep -qiF '[minor]'; then bump=minor
+            else bump=patch
+            fi
+          fi
+
+          latest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          major=${major:-0}; minor=${minor:-0}; patch=${patch:-0}
+          case "$bump" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            *) patch=$((patch + 1)) ;;
+          esac
+          version="$major.$minor.$patch"
+
+          declared=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' pyproject.toml | head -1)
+          if [ -n "$declared" ] && [ "$(printf '%s\n%s\n' "$version" "$declared" | sort -V | tail -1)" != "$version" ]; then
+            echo "pyproject.toml declares $declared, ahead of $version: releasing $declared"
+            version="$declared"
+          fi
+
+          git tag "v$version" "$GITHUB_SHA"
+          git push origin "v$version"
+          echo "Released v$version ($bump bump from ${latest:-none})"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   deploy:
+    needs: version
     runs-on: [self-hosted, schroeder, dogbot]
     steps:
+      # docker-compose.yaml bakes these into the image (see dogbot/version.py).
       - name: Deploy DogBot9000
+        env:
+          APP_VERSION: ${{ needs.version.outputs.version }}
+          APP_COMMIT: ${{ github.sha }}
         run: /home/snoopy/bin/deploy-bot.sh DogBot9000 main

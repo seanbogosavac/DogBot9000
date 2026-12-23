@@ -1,7 +1,13 @@
 services:
   dogbot:
     container_name: dogbot
-    build: .
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        # Set by the deploy workflow; "dev" for a manual build.
+        APP_VERSION: ${APP_VERSION:-dev}
+        APP_COMMIT: ${APP_COMMIT:-unknown}
     image: dogbot9000
     labels:
       glance.name: Dogbot9000
@@ -9,8 +15,15 @@ services:
       glance.description: Discord bot
     restart: unless-stopped
 
+    # Web page to add and browse the pictures. It has no authentication: keep it on a trusted network.
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+
     env_file:
       - .env
+    environment:
+      # WEB_PORT of the .env only chooses the port published on the host
+      WEB_PORT: 8080
 
     volumes:
       - ./pic:/app/pic
