@@ -1,11 +1,22 @@
+# Only dogbot/, docker/, pyproject.toml, README.md and LICENSE are needed to build the image
 .env
+.env.example
 .git
 .github
 .gitignore
-*.log
-__pycache__/
+.dockerignore
+.DS_Store
 .venv/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+*.log
 pic/
 logs/
 tests/
+CHANGELOG.md
+docker-compose.yaml

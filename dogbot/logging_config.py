@@ -3,7 +3,6 @@ import os
 import sys
 from logging.handlers import RotatingFileHandler
 
-
 _HANDLER_MARKER = "_dogbot_handler"
 
 

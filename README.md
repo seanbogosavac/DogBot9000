@@ -4,8 +4,16 @@ Doggo-spamming bot for the homies.
 
 Every day it:
 
-- posts a random dog picture at 09:00 UTC, with a 1 in 50 chance of a **secret dog** from a separate folder;
-- announces the next game night at 08:00 UTC, read from a shared Google spreadsheet.
+- posts a dog picture at 10:00 Paris time (all year long, summer time included), with a 1 in 50 chance
+  of a **secret dog** from a separate folder;
+- announces the next game night at 10:00 Paris time, read from a shared Google spreadsheet.
+
+A picture never comes back before all the others of its folder were posted. If the bot was down at 10:00
+(a redeployment, a crash), it makes up the missed posts when it starts again later that day. What it
+remembers (pictures already posted, date of the last posts) is kept in `pic/.dogbot-state.json`.
+
+When something goes wrong (empty picture folder, picture that cannot be sent, unreadable or empty
+spreadsheet) the bot writes a ⚠️ message in the picture channel. The details are in the logs.
 
 ## Launching project
 
@@ -66,6 +74,9 @@ The bot serves a web page on port 8080 (`http://<host>:8080`):
 Every picture is converted to a JPEG (quality 90, EXIF rotation applied) and saved in `pic/` (or
 `pic/secret/`). HEIC pictures from iPhones are supported.
 
+- A picture bigger than Discord accepts (10 MB once converted) is downsized to fit.
+- A picture the bot already has is skipped, whatever its name, format or size, and in both folders. You can
+  drop a whole batch without checking which pictures were already uploaded.
 - A picture whose name already exists in the destination is not overwritten: the new one is skipped.
 - A short video (up to 5 seconds, i.e. a live photo) keeps a single frame. Longer videos are rejected.
 - Zip files are searched recursively; hidden files are ignored and anything that is not a picture is
@@ -98,14 +109,16 @@ dogbot/                 the application (run with `python -m dogbot`)
   settings.py           environment variables, paths and constants (no side effects)
   startup.py            folder creation and configuration checks
   logging_config.py     stdout and optional rotating file logging
+  state.py              what the bot remembers between restarts (JSON file)
   version.py            deployed version
-  images/               import of the uploaded pictures, choice of the daily picture
+  images/               import of the uploaded pictures (size limit, duplicates), choice of the daily picture
   web/                  upload and gallery web page
   gamenight/            spreadsheet reading and the announcement message
   bot/                  Discord bot, scheduled loops and startup event
 tests/                  pytest suite
-pyproject.toml          dependencies and pytest configuration
-docker/                 Dockerfile (non-root image) and its entrypoint script
+pyproject.toml          dependencies, pytest, ruff and mypy configuration
+docker/                 Dockerfile (non-root image with a health check) and its entrypoint script
+CHANGELOG.md            what changed in each version
 ```
 
 ## Local development
@@ -117,10 +130,14 @@ python3.15 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 pytest
+ruff check .
+mypy
 python -m dogbot
 ```
 
 Tests never touch the network or the real folders. `python -m dogbot --version` prints the version.
+The same three checks run on every pull request. Dependabot proposes updates of the pinned
+dependencies, the GitHub actions and the base image every week.
 
 ## Version
 
@@ -128,12 +145,15 @@ Versions are `MAJOR.MINOR.PATCH`, stored as `vX.Y.Z` git tags. Every push to `ma
 deploy workflow tag the next version and bake it (with the commit sha) into the image. The patch
 number is incremented by default; put `[minor]` or `[major]` in the PR title to bump that part
 instead (the merge commit message carries it). A manual run of the workflow offers the same choice
-in a dropdown. Redeploying a commit that already has a tag keeps its version.
+in a dropdown. Redeploying a commit that already has a tag keeps its version. The `version` of
+`pyproject.toml` is a floor: when it is ahead of what the tags give (it is `2.0.0` for the first v2
+release), that version is released as is.
 
 To see what is running:
 
 ```bash
 docker compose exec dogbot python -m dogbot --version   # e.g. "dogbot 1.2.3 (a1b2c3d)"
+docker compose ps                                        # the STATUS column shows the health check
 ```
 
 A manual `docker compose up -d --build` outside the workflow reports `dev`. The version is also

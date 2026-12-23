@@ -7,6 +7,7 @@ import datetime
 import os
 import tempfile
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 
@@ -44,16 +45,32 @@ WEB_MAX_UPLOAD_MB: int = int(os.getenv("WEB_MAX_UPLOAD_MB", "").strip() or 2048)
 # Cache of the gallery thumbnails (can be deleted at any time).
 THUMBNAILS_DIR: Path = _path("THUMBNAILS_DIR", Path(tempfile.gettempdir()) / "dogbot-thumbnails")
 
-# Daily schedule (naive times are UTC for discord.ext.tasks).
-DAILY_PICTURE_TIME = datetime.time(hour=9, minute=0)
-GAMENIGHT_TIME = datetime.time(hour=8, minute=0)
+# Daily schedule: 10:00 in Paris all year long (the time zone follows summer time, so the posts
+# do not drift by an hour when the clocks change).
+TIMEZONE = ZoneInfo("Europe/Paris")
+DAILY_PICTURE_TIME = datetime.time(hour=10, minute=0, tzinfo=TIMEZONE)
+GAMENIGHT_TIME = datetime.time(hour=10, minute=0, tzinfo=TIMEZONE)
+
+# What the bot remembers between restarts (pictures already posted, last post dates). It lives
+# in the pictures folder, which is the one mounted folder that survives redeployments.
+STATE_FILENAME: str = ".dogbot-state.json"
+
+# A picture is attempted this many times (a different one each time) before giving up for the day.
+POST_ATTEMPTS: int = 3
 
 # Daily picture roll: rolling the maximum picks a picture from the secret folder.
 ROLL_MAX: int = 50
 SECRET_MESSAGE: str = "LEGENDARY PULL! YOU GOT A SECRET DOG"
 
-# Converted pictures
+# Converted pictures. Discord refuses attachments over 10 MB: bigger pictures are downsized
+# when they are imported.
 JPEG_QUALITY: int = 90
+MAX_PICTURE_BYTES: int = 9_500_000
+
+# Two pictures are duplicates when their 256-bit fingerprints differ by at most this many bits
+# and their average colours are close (see dogbot.images.duplicates).
+DUPLICATE_MAX_DISTANCE: int = 12
+DUPLICATE_MAX_COLOR_GAP: int = 12
 
 # Uploaded videos are expected to be iPhone live photos (a few seconds): one frame is kept and
 # longer videos are rejected.

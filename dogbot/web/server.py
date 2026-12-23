@@ -6,8 +6,9 @@ import os
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
-from aiohttp import web
+from aiohttp import BodyPartReader, web
 from PIL import Image, ImageOps
 
 from dogbot import settings
@@ -58,6 +59,10 @@ def _page(filename: str):
     return handler
 
 
+async def health(request: web.Request) -> web.Response:
+    return web.Response(text="ok")
+
+
 async def upload(request: web.Request) -> web.Response:
     destination = _folder(request.match_info["kind"])
     limit = settings.WEB_MAX_UPLOAD_MB * 1024 * 1024
@@ -65,7 +70,7 @@ async def upload(request: web.Request) -> web.Response:
 
     reader = await request.multipart()
     async for part in reader:
-        if part.name != "file" or not part.filename:
+        if not isinstance(part, BodyPartReader) or part.name != "file" or not part.filename:
             continue
         fd, tmp_name = tempfile.mkstemp(prefix="dogbot-upload-")
         tmp_path = Path(tmp_name)
@@ -86,7 +91,7 @@ async def upload(request: web.Request) -> web.Response:
 
 async def list_pictures(request: web.Request) -> web.Response:
     folder = _folder(request.match_info["kind"])
-    pictures = []
+    pictures: list[dict[str, Any]] = []
     if folder.is_dir():
         for path in folder.iterdir():
             if _is_picture(path):
@@ -106,7 +111,7 @@ async def get_thumbnail(request: web.Request) -> web.StreamResponse:
         thumbnail = await asyncio.to_thread(_thumbnail, request.match_info["kind"], path)
     except Exception:
         logger.warning("No thumbnail for %s", path.name)
-        raise web.HTTPNotFound()
+        raise web.HTTPNotFound() from None
     return web.FileResponse(thumbnail, headers={"Cache-Control": "max-age=86400"})
 
 
@@ -140,6 +145,7 @@ async def delete_picture(request: web.Request) -> web.Response:
 def create_app() -> web.Application:
     app = web.Application(middlewares=[_require_custom_header])
     app.add_routes([
+        web.get("/health", health),
         web.get("/", _page("upload.html")),
         web.get("/gallery", _page("gallery.html")),
         web.get("/static/style.css", _page("style.css")),

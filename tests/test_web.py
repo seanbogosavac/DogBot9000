@@ -4,7 +4,7 @@ from PIL import Image
 
 from dogbot import settings
 from dogbot.web import server
-from tests.conftest import image_bytes, run
+from tests.conftest import image_bytes, noise_bytes, run
 
 CSRF = {"X-Requested-With": "dogbot"}
 
@@ -25,7 +25,7 @@ def upload_form(name, data):
 
 def test_the_pages_are_served(folders):
     async def test(client):
-        for path in ("/", "/gallery", "/static/style.css", "/static/common.js"):
+        for path in ("/health", "/", "/gallery", "/static/style.css", "/static/common.js"):
             response = await client.get(path)
             assert response.status == 200, path
     with_client(test)
@@ -33,8 +33,8 @@ def test_the_pages_are_served(folders):
 
 def test_uploads_go_to_the_folder_of_their_kind(folders):
     async def test(client):
-        normal = await client.post("/api/upload/normal", data=upload_form("rex.png", image_bytes("PNG")), headers=CSRF)
-        secret = await client.post("/api/upload/secret", data=upload_form("ghost.png", image_bytes("PNG")), headers=CSRF)
+        normal = await client.post("/api/upload/normal", data=upload_form("rex.png", noise_bytes(1)), headers=CSRF)
+        secret = await client.post("/api/upload/secret", data=upload_form("ghost.png", noise_bytes(2)), headers=CSRF)
         assert (await normal.json())["results"] == [{"name": "rex.png", "status": "added", "detail": ""}]
         assert secret.status == 200
     with_client(test)
@@ -48,7 +48,8 @@ def test_an_upload_over_the_limit_is_refused_and_nothing_is_imported(folders, mo
     monkeypatch.setattr(settings, "WEB_MAX_UPLOAD_MB", 0)
 
     async def test(client):
-        response = await client.post("/api/upload/normal", data=upload_form("rex.png", image_bytes("PNG")), headers=CSRF)
+        form = upload_form("rex.png", image_bytes("PNG"))
+        response = await client.post("/api/upload/normal", data=form, headers=CSRF)
         assert response.status == 413
     with_client(test)
 

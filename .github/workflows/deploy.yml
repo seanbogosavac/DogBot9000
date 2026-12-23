@@ -7,7 +7,9 @@ name: Deploy
 #
 # Choosing the bump: put `[major]` or `[minor]` in the PR title (it ends up in
 # the merge commit message); otherwise the patch number is incremented. A
-# manual dispatch picks the bump from a dropdown instead.
+# manual dispatch picks the bump from a dropdown instead. The `version` of
+# pyproject.toml is a floor: when it is ahead of the computed version (e.g. the
+# first release of a new major), that version is released as is.
 #
 # SECURITY: this repo is public. A self-hosted runner on a public repo must
 # NEVER be triggered by `pull_request` (fork PRs could run arbitrary code on
@@ -37,7 +39,7 @@ jobs:
     outputs:
       version: ${{ steps.next.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Compute and tag the next version
@@ -72,6 +74,12 @@ jobs:
             *) patch=$((patch + 1)) ;;
           esac
           version="$major.$minor.$patch"
+
+          declared=$(sed -n 's/^version = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' pyproject.toml | head -1)
+          if [ -n "$declared" ] && [ "$(printf '%s\n%s\n' "$version" "$declared" | sort -V | tail -1)" != "$version" ]; then
+            echo "pyproject.toml declares $declared, ahead of $version: releasing $declared"
+            version="$declared"
+          fi
 
           git tag "v$version" "$GITHUB_SHA"
           git push origin "v$version"

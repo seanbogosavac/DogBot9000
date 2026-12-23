@@ -17,6 +17,7 @@ from pathlib import Path
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from dogbot import settings
+from dogbot.images import duplicates
 
 logger = logging.getLogger(__name__)
 
@@ -74,30 +75,55 @@ def _import_file(path: Path, original_name: str, dest_folder: Path) -> ImportRes
         except UnidentifiedImageError:
             return _import_video(path, original_name, stem, dest_folder)
 
-        dest_path = dest_folder / f"{stem}.jpg"
-        if dest_path.exists():
-            logger.info("Skipping %s: destination already exists.", original_name)
-            return ImportResult(original_name, SKIPPED, "a picture with this name already exists")
-
         with Image.open(path) as img:
-            _save_jpeg(img, dest_path)
-        logger.info("Imported image: %s -> %s", original_name, dest_path)
-        return ImportResult(original_name, ADDED)
+            return _store_picture(img, original_name, stem, dest_folder)
 
     except Exception as e:
         logger.exception("Failed processing %s", original_name)
         return ImportResult(original_name, FAILED, str(e) or type(e).__name__)
 
 
-def _save_jpeg(img: Image.Image, dest_path: Path) -> None:
+def _store_picture(img: Image.Image, original_name: str, stem: str, dest_folder: Path, note: str = "") -> ImportResult:
+    """Save a picture as a JPEG of the folder unless the name is taken or the bot already has it."""
+    dest_path = dest_folder / f"{stem}.jpg"
+    if dest_path.exists():
+        logger.info("Skipping %s: destination already exists.", original_name)
+        return ImportResult(original_name, SKIPPED, "a picture with this name already exists")
+
     converted = ImageOps.exif_transpose(img).convert("RGB")
+    twin = duplicates.find_duplicate(converted)
+    if twin is not None:
+        logger.info("Skipping %s: duplicate of %s.", original_name, twin)
+        return ImportResult(original_name, SKIPPED, f"duplicate of {twin}")
+
+    resized = _save_jpeg(converted, dest_path)
+    logger.info("Imported image: %s -> %s", original_name, dest_path)
+    notes = [note] if note else []
+    if resized:
+        notes.append("downsized to fit Discord's 10 MB limit")
+    return ImportResult(original_name, ADDED, ", ".join(notes))
+
+
+def _save_jpeg(converted: Image.Image, dest_path: Path) -> bool:
+    """Save the picture as a JPEG under the Discord size limit; returns whether it had to be downsized."""
     # Written under a hidden name then renamed: the daily pick must never see a partial file.
     partial = dest_path.with_name(f".{dest_path.name}.part")
+    resized = False
     try:
         converted.save(partial, "JPEG", quality=settings.JPEG_QUALITY)
+        while (size := partial.stat().st_size) > settings.MAX_PICTURE_BYTES:
+            # The file size follows the pixel count: aim a little under the limit, at most halving each time
+            factor = max(0.5, 0.9 * (settings.MAX_PICTURE_BYTES / size) ** 0.5)
+            converted = converted.resize(
+                (max(1, int(converted.width * factor)), max(1, int(converted.height * factor))),
+                Image.Resampling.LANCZOS,
+            )
+            converted.save(partial, "JPEG", quality=settings.JPEG_QUALITY)
+            resized = True
         os.replace(partial, dest_path)
     finally:
         partial.unlink(missing_ok=True)
+    return resized
 
 
 def _import_video(path: Path, original_name: str, stem: str, dest_folder: Path) -> ImportResult:
@@ -110,8 +136,7 @@ def _import_video(path: Path, original_name: str, stem: str, dest_folder: Path) 
         logger.warning("Rejected video of %.1fs: %s", duration, original_name)
         return ImportResult(original_name, REJECTED, f"video too long ({duration:.0f}s): only live photos are accepted")
 
-    dest_path = dest_folder / f"{stem}.jpg"
-    if dest_path.exists():
+    if (dest_folder / f"{stem}.jpg").exists():
         logger.info("Skipping %s: destination already exists.", original_name)
         return ImportResult(original_name, SKIPPED, "a picture with this name already exists")
 
@@ -119,9 +144,7 @@ def _import_video(path: Path, original_name: str, stem: str, dest_folder: Path) 
         frame = Path(tmp) / "frame.png"
         _extract_frame(path, frame, duration / 2)
         with Image.open(frame) as img:
-            _save_jpeg(img, dest_path)
-    logger.info("Imported live photo frame: %s -> %s", original_name, dest_path)
-    return ImportResult(original_name, ADDED, "live photo: one frame kept")
+            return _store_picture(img, original_name, stem, dest_folder, note="live photo: one frame kept")
 
 
 def _video_duration(path: Path) -> float | None:
@@ -164,7 +187,8 @@ def _import_zip(path: Path, dest_folder: Path) -> list[ImportResult]:
         if len(members) > settings.ZIP_MAX_FILES:
             return [ImportResult(path.name, REJECTED, f"too many files in the zip (max {settings.ZIP_MAX_FILES})")]
         if sum(m.file_size for m in members) > settings.ZIP_MAX_UNCOMPRESSED_MB * 1024 * 1024:
-            return [ImportResult(path.name, REJECTED, f"zip too large once extracted (max {settings.ZIP_MAX_UNCOMPRESSED_MB} MB)")]
+            limit = settings.ZIP_MAX_UNCOMPRESSED_MB
+            return [ImportResult(path.name, REJECTED, f"zip too large once extracted (max {limit} MB)")]
 
         # A live photo's video shares its name with the picture: import the picture first so the
         # video is then skipped as a duplicate.

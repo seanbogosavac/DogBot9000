@@ -1,12 +1,15 @@
 import io
 from datetime import date, datetime
 
+import aiohttp
 import pytest
-import requests
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from openpyxl import Workbook
 
 from dogbot.gamenight import sheet
 from dogbot.gamenight.messages import gamenight_message
+from tests.conftest import run
 
 TODAY = date(2026, 3, 14)
 
@@ -31,52 +34,54 @@ def workbook_bytes(value) -> bytes:
 
 
 @pytest.fixture
-def serve(monkeypatch):
-    """Make `requests.get` return the given spreadsheet content."""
-    calls = []
+def fetch(monkeypatch):
+    """`fetch(content, status)` runs the sheet download against a local server serving that content."""
+    def fetch_from_server(content, status=200):
+        requests = []
 
-    def serve_content(content, status=200):
-        def fake_get(url, timeout=None):
-            calls.append((url, timeout))
-            response = requests.Response()
-            response.status_code = status
-            response._content = content
-            return response
+        async def serve(request):
+            requests.append(request.rel_url)
+            return web.Response(body=content, status=status)
 
-        monkeypatch.setattr(sheet.requests, "get", fake_get)
-        return calls
+        async def download():
+            app = web.Application()
+            app.router.add_get("/{tail:.*}", serve)
+            async with TestServer(app) as server:
+                monkeypatch.setattr(sheet, "sheet_url", lambda sheet_id: str(server.make_url(f"/sheet/{sheet_id}")))
+                return await sheet.fetch_next_gamenight("abc123")
 
-    return serve_content
+        return run(download()), requests
 
-
-def test_the_sheet_is_downloaded_from_drive_with_a_timeout(serve):
-    calls = serve(workbook_bytes("Aucune pour l'instant"))
-    sheet.fetch_next_gamenight("abc123")
-    assert calls == [("https://drive.google.com/uc?export=download&id=abc123", 30)]
+    return fetch_from_server
 
 
-def test_a_text_cell_is_returned_as_is(serve):
-    serve(workbook_bytes("Aucune pour l'instant"))
-    assert sheet.fetch_next_gamenight("id") == "Aucune pour l'instant"
+def test_the_sheet_is_downloaded_from_the_google_sheets_export_endpoint():
+    assert sheet.sheet_url("abc123") == "https://docs.google.com/spreadsheets/d/abc123/export?format=xlsx"
 
 
-def test_a_date_cell_is_formatted_like_the_text_dates(serve):
-    serve(workbook_bytes(datetime(2026, 3, 21)))
-    assert sheet.fetch_next_gamenight("id") == "21/03/2026"
+def test_the_sheet_id_is_requested(fetch):
+    _, requests = fetch(workbook_bytes("Aucune pour l'instant"))
+    assert [str(url) for url in requests] == ["/sheet/abc123"]
 
 
-def test_an_empty_cell_gives_none(serve):
-    serve(workbook_bytes(None))
-    assert sheet.fetch_next_gamenight("id") is None
+def test_a_text_cell_is_returned_as_is(fetch):
+    assert fetch(workbook_bytes("  Aucune pour l'instant "))[0] == "Aucune pour l'instant"
 
 
-def test_an_http_error_is_raised(serve):
-    serve(b"", status=404)
-    with pytest.raises(requests.HTTPError):
-        sheet.fetch_next_gamenight("id")
+def test_a_date_cell_is_formatted_like_the_text_dates(fetch):
+    assert fetch(workbook_bytes(datetime(2026, 3, 21)))[0] == "21/03/2026"
 
 
-def test_an_invalid_workbook_is_raised(serve):
-    serve(b"definitely not an xlsx file")
-    with pytest.raises(Exception):
-        sheet.fetch_next_gamenight("id")
+def test_an_empty_cell_gives_none(fetch):
+    assert fetch(workbook_bytes(None))[0] is None
+
+
+def test_an_http_error_is_raised(fetch):
+    with pytest.raises(aiohttp.ClientResponseError):
+        fetch(b"", status=404)
+
+
+def test_an_invalid_workbook_is_raised(fetch):
+    with pytest.raises(Exception, match=r"zip|xlsx|file"):
+        fetch(b"definitely not an xlsx file")
+

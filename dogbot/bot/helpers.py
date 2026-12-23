@@ -1,11 +1,13 @@
 import logging
 
-from discord.ext import commands
+import discord
+
+from dogbot import settings
 
 logger = logging.getLogger(__name__)
 
 
-async def resolve_channel(bot: commands.Bot, channel_id: int | None, setting_name: str):
+async def resolve_channel(bot: discord.Client, channel_id: int | None, setting_name: str):
     """The channel from the cache, or from the Discord API when it is not cached.
 
     Returns None (after logging why) when the id is not configured or cannot be fetched.
@@ -27,3 +29,17 @@ async def resolve_channel(bot: commands.Bot, channel_id: int | None, setting_nam
         return None
     logger.info("Channel fetched successfully: %s", channel_id)
     return channel
+
+
+async def send_alert(bot: discord.Client, text: str) -> None:
+    """Tell the people of the picture channel that something went wrong.
+
+    Never raises: an alert that cannot be delivered is only logged.
+    """
+    channel = await resolve_channel(bot, settings.DISCORD_PIC_CHANNEL, "DISCORD_PIC_CHANNEL")
+    if channel is None:
+        return
+    try:
+        await channel.send(content=f"⚠️ {text}")
+    except Exception:
+        logger.exception("Failed to send the alert: %s", text)

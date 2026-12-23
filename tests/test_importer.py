@@ -9,9 +9,11 @@ from PIL import Image
 from dogbot import settings
 from dogbot.images import importer
 from dogbot.images.importer import ADDED, FAILED, REJECTED, SKIPPED
-from tests.conftest import image_bytes
+from tests.conftest import image_bytes, noise_bytes, noise_image, photo_image
 
-needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg not installed")
+needs_ffmpeg = pytest.mark.skipif(
+    not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg not installed"
+)
 
 
 def upload(tmp_path, folders, name, data):
@@ -30,7 +32,8 @@ def zip_bytes(files: dict[str, bytes]) -> bytes:
 
 def make_video(path, seconds):
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c=red:s=64x48:d={seconds}:r=10", "-pix_fmt", "yuv420p", str(path)],
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c=red:s=64x48:d={seconds}:r=10",
+         "-pix_fmt", "yuv420p", str(path)],
         check=True,
     )
 
@@ -91,7 +94,7 @@ def test_a_failing_save_reports_the_failure_and_leaves_no_partial_file(tmp_path,
 
 
 def test_a_zip_imports_every_picture_even_in_subfolders(tmp_path, folders):
-    data = zip_bytes({"a.png": image_bytes("PNG"), "holiday/b.png": image_bytes("PNG")})
+    data = zip_bytes({"a.png": noise_bytes(1), "holiday/b.png": noise_bytes(2)})
 
     results = upload(tmp_path, folders, "batch.zip", data)
 
@@ -138,7 +141,12 @@ def test_an_empty_or_broken_zip_is_rejected(tmp_path, folders):
 def test_a_short_video_keeps_one_frame(tmp_path, folders, monkeypatch):
     frames = []
     monkeypatch.setattr(importer, "_video_duration", lambda path: 2.0)
-    monkeypatch.setattr(importer, "_extract_frame", lambda video, frame, at: (frames.append(at), frame.write_bytes(image_bytes("PNG"))))
+
+    def extract(video, frame, at):
+        frames.append(at)
+        frame.write_bytes(image_bytes("PNG"))
+
+    monkeypatch.setattr(importer, "_extract_frame", extract)
 
     [result] = upload(tmp_path, folders, "IMG_0001.MOV", b"video")
 
@@ -204,3 +212,104 @@ def test_without_ffprobe_a_non_image_is_simply_rejected(tmp_path, folders, monke
 def test_heic_support_is_optional(monkeypatch):
     monkeypatch.setitem(__import__("sys").modules, "pillow_heif", None)
     assert importer.enable_heic_support() is False
+
+
+class TestSizeLimit:
+    def test_a_picture_over_the_limit_is_downsized_under_it(self, tmp_path, folders, monkeypatch):
+        data = noise_bytes(1, "PNG", size=(600, 600))
+        monkeypatch.setattr(settings, "MAX_PICTURE_BYTES", 150_000)
+
+        [result] = upload(tmp_path, folders, "huge.png", data)
+
+        stored = folders["pictures"] / "huge.jpg"
+        assert result.status == ADDED
+        assert "downsized" in result.detail
+        assert 0 < stored.stat().st_size <= 150_000
+        with Image.open(stored) as img:
+            assert img.width < 600
+
+    def test_a_picture_under_the_limit_keeps_its_size(self, tmp_path, folders):
+        [result] = upload(tmp_path, folders, "small.png", noise_bytes(1, "PNG", size=(100, 100)))
+
+        assert result.detail == ""
+        with Image.open(folders["pictures"] / "small.jpg") as img:
+            assert img.size == (100, 100)
+
+    def test_no_partial_file_is_left_behind(self, tmp_path, folders, monkeypatch):
+        monkeypatch.setattr(settings, "MAX_PICTURE_BYTES", 150_000)
+        upload(tmp_path, folders, "huge.png", noise_bytes(1, "PNG", size=(600, 600)))
+        assert [path.name for path in folders["pictures"].iterdir()] == ["huge.jpg"]
+
+
+class TestDuplicates:
+    def test_the_same_picture_under_another_name_is_skipped(self, tmp_path, folders):
+        upload(tmp_path, folders, "rex.png", noise_bytes(1))
+        [result] = upload(tmp_path, folders, "copy.png", noise_bytes(1))
+
+        assert (result.status, result.detail) == (SKIPPED, "duplicate of rex.jpg")
+        assert [path.name for path in folders["pictures"].iterdir()] == ["rex.jpg"]
+
+    def test_a_different_picture_is_added(self, tmp_path, folders):
+        upload(tmp_path, folders, "rex.png", noise_bytes(1))
+        [result] = upload(tmp_path, folders, "fido.png", noise_bytes(2))
+        assert result.status == ADDED
+
+    def test_the_same_picture_in_another_format_or_size_is_a_duplicate(self, tmp_path, folders):
+        original = io.BytesIO()
+        photo_image(1).save(original, "PNG")
+        upload(tmp_path, folders, "rex.png", original.getvalue())
+        buffer = io.BytesIO()
+        photo_image(1).resize((120, 120), Image.Resampling.LANCZOS).save(buffer, "JPEG", quality=70)
+
+        [result] = upload(tmp_path, folders, "rex-small.jpg", buffer.getvalue())
+
+        assert result.status == SKIPPED
+
+    def test_a_rotated_copy_is_a_duplicate_once_the_exif_orientation_is_applied(self, tmp_path, folders):
+        original = io.BytesIO()
+        photo_image(1, size=(200, 100)).save(original, "PNG")
+        upload(tmp_path, folders, "rex.png", original.getvalue())
+        sideways = photo_image(1, size=(200, 100)).rotate(90, expand=True)  # 100x200
+        exif = Image.Exif()
+        exif[0x0112] = 6  # the viewer has to rotate it back by 90 degrees
+        buffer = io.BytesIO()
+        sideways.save(buffer, "JPEG", quality=95, exif=exif)
+
+        [result] = upload(tmp_path, folders, "rex-iphone.jpg", buffer.getvalue())
+
+        assert result.status == SKIPPED
+
+    def test_a_picture_of_the_secret_folder_is_not_added_again_to_the_normal_one(self, tmp_path, folders):
+        folders["secret"].mkdir(parents=True)
+        noise_image(1).save(folders["secret"] / "ghost.jpg")
+
+        [result] = upload(tmp_path, folders, "ghost.png", noise_bytes(1))
+
+        assert (result.status, result.detail) == (SKIPPED, "duplicate of secret/ghost.jpg")
+
+    def test_flat_pictures_of_different_colours_are_not_duplicates(self, tmp_path, folders):
+        upload(tmp_path, folders, "red.png", image_bytes("PNG", size=(64, 64), color=(200, 30, 30)))
+        [result] = upload(tmp_path, folders, "blue.png", image_bytes("PNG", size=(64, 64), color=(30, 30, 200)))
+        assert result.status == ADDED
+
+    def test_a_batch_is_deduplicated_inside_the_zip_and_against_the_folder(self, tmp_path, folders):
+        upload(tmp_path, folders, "old.png", noise_bytes(1))
+        data = zip_bytes({f"{name}.png": noise_bytes(seed) for name, seed in [("a", 1), ("b", 2), ("c", 2), ("d", 3)]})
+
+        results = upload(tmp_path, folders, "batch.zip", data)
+
+        statuses = {r.name: r.status for r in results}
+        assert statuses == {"a.png": SKIPPED, "b.png": ADDED, "c.png": SKIPPED, "d.png": ADDED}
+        assert sorted(path.name for path in folders["pictures"].iterdir()) == ["b.jpg", "d.jpg", "old.jpg"]
+
+    def test_an_unreadable_stored_file_does_not_block_imports(self, tmp_path, folders):
+        folders["pictures"].mkdir()
+        (folders["pictures"] / "broken.jpg").write_bytes(b"not a picture")
+        [result] = upload(tmp_path, folders, "rex.png", noise_bytes(1))
+        assert result.status == ADDED
+
+    def test_a_deleted_picture_can_be_uploaded_again(self, tmp_path, folders):
+        upload(tmp_path, folders, "rex.png", noise_bytes(1))
+        (folders["pictures"] / "rex.jpg").unlink()
+        [result] = upload(tmp_path, folders, "rex.png", noise_bytes(1))
+        assert result.status == ADDED

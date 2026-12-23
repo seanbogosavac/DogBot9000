@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> None:
     enable_heic_support()
 
     logger.info("Starting DogBot9000 %s...", version_string())
+    assert settings.DISCORD_TOKEN is not None  # guaranteed by validate_settings
     bot.run(settings.DISCORD_TOKEN, log_handler=None)
 
 
