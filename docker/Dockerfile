@@ -2,7 +2,7 @@
 FROM python:3.15-slim
 WORKDIR /app
 
-# Unprivileged user the bot runs as when the mounted folders don't have an owner (see docker-entrypoint.sh)
+# Unprivileged user the bot runs as when the mounted folders don't have an owner (see docker/entrypoint.sh)
 RUN useradd --system --uid 10001 --no-create-home app \
     && mkdir -p /app/pic/secret /app/input/secret /app/logs \
     && chown -R app:app /app/pic /app/input /app/logs
@@ -12,7 +12,7 @@ COPY pyproject.toml README.md LICENSE ./
 COPY dogbot ./dogbot
 RUN pip install --no-cache-dir . && rm -rf build *.egg-info
 
-COPY docker-entrypoint.sh .
+COPY docker/entrypoint.sh ./docker-entrypoint.sh
 RUN chmod +x docker-entrypoint.sh
 
 # Deployed version, passed by the deploy workflow (see .github/workflows/deploy.yml).

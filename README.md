@@ -98,7 +98,7 @@ dogbot/                 the application (run with `python -m dogbot`)
   bot/                  Discord bot, scheduled loops and startup event
 tests/                  pytest suite
 pyproject.toml          dependencies and pytest configuration
-Dockerfile              image (non-root, see docker-entrypoint.sh)
+docker/                 Dockerfile (non-root image) and its entrypoint script
 ```
 
 ## Local development

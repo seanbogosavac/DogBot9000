@@ -3,6 +3,7 @@ services:
     container_name: dogbot
     build:
       context: .
+      dockerfile: docker/Dockerfile
       args:
         # Set by the deploy workflow; "dev" for a manual build.
         APP_VERSION: ${APP_VERSION:-dev}
