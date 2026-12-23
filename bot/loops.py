@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import os
 import random
@@ -96,13 +97,23 @@ async def gamenight_tracker():
 
     # Check next gaming night with everyone
     sheet_id = os.getenv("GAMENIGHT_SHEET_ID")
+    if not sheet_id:
+        logger.error("GAMENIGHT_SHEET_ID is not set")
+        return
     url = f"https://drive.google.com/uc?export=download&id={sheet_id}"
 
-    response = requests.get(url)
-    response.raise_for_status()
+    try:
+        response = await asyncio.to_thread(requests.get, url, timeout=30)
+        response.raise_for_status()
+        workbook = load_workbook(BytesIO(response.content), data_only=True)
+        next_gamenight = workbook.active["L1"].value
+    except Exception:
+        logger.exception("Failed to read the game night sheet")
+        return
 
-    workbook = load_workbook(BytesIO(response.content),data_only=True)
-    next_gamenight = workbook.active["L1"].value
+    # The cell may hold a real date instead of text
+    if isinstance(next_gamenight, date):
+        next_gamenight = next_gamenight.strftime("%d/%m/%Y")
 
     # Sending message
     message = ""
@@ -113,4 +124,8 @@ async def gamenight_tracker():
     else:
         message = f"Prochaine soirée gaming le {next_gamenight}"
 
-    await channel.send(content=message)
+    try:
+        await channel.send(content=message)
+        logger.info("Sent game night message")
+    except Exception:
+        logger.exception("Failed to send game night message")
