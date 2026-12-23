@@ -11,7 +11,10 @@ def ours(root):
 
 
 @pytest.fixture(autouse=True)
-def clean_root_logger():
+def clean_root_logger(monkeypatch):
+    # The docker image sets LOG_FILE and LOG_LEVEL: the tests must not depend on them
+    monkeypatch.delenv("LOG_FILE", raising=False)
+    monkeypatch.delenv("LOG_LEVEL", raising=False)
     root = logging.getLogger()
     saved_handlers, saved_level = root.handlers[:], root.level
     yield root
