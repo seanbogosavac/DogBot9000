@@ -1,7 +1,12 @@
 services:
   dogbot:
     container_name: dogbot
-    build: .
+    build:
+      context: .
+      args:
+        # Set by the deploy workflow; "dev" for a manual build.
+        APP_VERSION: ${APP_VERSION:-dev}
+        APP_COMMIT: ${APP_COMMIT:-unknown}
     image: dogbot9000
     labels:
       glance.name: Dogbot9000
@@ -13,5 +18,6 @@ services:
       - .env
 
     volumes:
+      - ./input:/app/input
       - ./pic:/app/pic
       - ./logs:/app/logs

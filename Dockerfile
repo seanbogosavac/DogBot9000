@@ -1,13 +1,31 @@
 # Setup container
-FROM python:3.13-slim
+FROM python:3.15-slim
 WORKDIR /app
 
-# Install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Unprivileged user the bot runs as when the mounted folders don't have an owner (see docker-entrypoint.sh)
+RUN useradd --system --uid 10001 --no-create-home app \
+    && mkdir -p /app/pic/secret /app/input/secret /app/logs \
+    && chown -R app:app /app/pic /app/input /app/logs
 
-# Copy project files
-COPY . .
+# Install the project and its dependencies
+COPY pyproject.toml README.md LICENSE ./
+COPY dogbot ./dogbot
+RUN pip install --no-cache-dir . && rm -rf build *.egg-info
 
-# Default command to run your app
-CMD ["python", "main.py"]
+COPY docker-entrypoint.sh .
+RUN chmod +x docker-entrypoint.sh
+
+# Deployed version, passed by the deploy workflow (see .github/workflows/deploy.yml).
+# Declared after the install layer so a new version doesn't invalidate the pip cache.
+ARG APP_VERSION=dev
+ARG APP_COMMIT=unknown
+ENV APP_VERSION=$APP_VERSION APP_COMMIT=$APP_COMMIT
+
+# The package is installed in site-packages, so don't derive the folders from its location
+ENV PICTURES_DIR=/app/pic \
+    PICTURES_INPUT_FOLDER=/app/input \
+    SECRET_PICTURES_INPUT_FOLDER=/app/input/secret \
+    LOG_FILE=/app/logs/log.txt
+
+ENTRYPOINT ["./docker-entrypoint.sh"]
+CMD ["python", "-m", "dogbot"]

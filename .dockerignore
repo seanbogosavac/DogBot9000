@@ -1,0 +1,12 @@
+.env
+.git
+.github
+.gitignore
+*.log
+__pycache__/
+.venv/
+.pytest_cache/
+input/
+pic/
+logs/
+tests/
